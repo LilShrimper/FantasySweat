@@ -4,10 +4,10 @@ What changed in each version of Fantasy Sweat on the Chrome Web Store, newest fi
 
 When the version in `manifest.json` goes up, rename **Unreleased** to that version and date in the same pull request; the publish workflow copies that section into the version's GitHub Release.
 
-## Unreleased
+## 1.1.8 — 2026-12-21
 
 ### Fixed
-- **Future playoff weeks no longer say "Bye week".** Sleeper leaves a playoff game's opponent blank until the round before it is over, and ESPN doesn't list the game at all yet, so looking ahead to Week 16 called every league a bye or "No matchup this week". Sleeper leagues now read the playoff bracket: a set game shows as usual, and one that hangs on this week reads like "Opponent TBD until Wk 15 ends — win: vs Pal · lose: vs Nurse/Work loser". A real first-round bye says "Playoff bye", and a team with no game left says "Out of the playoffs". ESPN leagues say "Opponent TBD until Wk 15 ends" while last week's game is still going.
+- **Future playoff weeks no longer say "Bye week".** Sleeper leaves a playoff game's opponent blank until the round before it is over, and ESPN doesn't list the game at all yet, so looking ahead to Week 16 called every league a bye or "No matchup this week". Sleeper leagues now read the playoff bracket: a set game shows as usual, and one that hangs on this week reads like "Opponent TBD until Wk 15 ends — win: vs Pal · lose: vs Nurse/Work loser". A real first-round bye says "Playoff bye", and a team with no game left says "Out of the playoffs". ESPN leagues say "Opponent TBD until Wk 15 ends" while last week's game is still going. (#114)
 
 ## 1.1.7 — 2026-11-22
 
