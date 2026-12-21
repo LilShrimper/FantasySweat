@@ -199,6 +199,16 @@ async function getEspnLeague(id, season, week, period = week) {
   return res.json();
 }
 
+// Just the matchups of one period (no rosters), for telling why a playoff week has no game yet.
+async function getEspnSchedule(id, season, period) {
+  const res = await fetch(`${ESPN_FANTASY}/${season}/segments/0/leagues/${id}?view=mMatchupScore`, {
+    cache: 'no-store',
+    headers: { 'x-fantasy-filter': JSON.stringify({ schedule: { filterMatchupPeriodIds: { value: [Number(period)] } } }) },
+  });
+  if (!res.ok) throw new Error(`${res.status} from ESPN`);
+  return (await res.json()).schedule || [];
+}
+
 // League name + teams (with owners) for the Settings team picker, and which weeks each matchup covers.
 const espnMetaCache = {};
 async function getEspnMeta(id, season) {
@@ -266,7 +276,7 @@ function sleeperIdFor(p, dump) {
 }
 
 // Shape one ESPN league like a Sleeper one ({ league, me, opp }) so the rest of the app treats them alike.
-function espnLeagueData(d, cfg, week, period, dump, extraInfo) {
+function espnLeagueData(d, cfg, week, period, dump, extraInfo, prev = null) {
   const league = {
     league_id: `espn:${cfg.id}`,
     name: d.settings?.name || `ESPN league ${cfg.id}`,
@@ -283,10 +293,10 @@ function espnLeagueData(d, cfg, week, period, dump, extraInfo) {
   const team = teams.find((t) => t.id === Number(cfg.teamId));
   if (!team) return { league, teams: teamList, skip: 'Pick your team in Settings ⚙' };
   const m = (d.schedule || []).find((x) => x.matchupPeriodId === period && (x.home?.teamId === team.id || x.away?.teamId === team.id));
-  if (!m) return { league, teams: teamList, skip: 'No matchup this week' };
+  if (!m) return { league, teams: teamList, skip: espnNoGame(d, team.id, period, prev) };
   const mine = m.home?.teamId === team.id ? m.home : m.away;
   const theirs = m.home?.teamId === team.id ? m.away : m.home;
-  if (!theirs) return { league, teams: teamList, skip: 'Bye week (no opponent)' };
+  if (!theirs) return { league, teams: teamList, skip: espnPlayoffs(d, period) ? 'Playoff bye' : 'Bye week (no opponent)' };
 
   // Standings: wins (ties = half) first, then points for. No places until a game is final.
   const rec = (t) => t?.record?.overall || {};
@@ -345,6 +355,26 @@ function espnLeagueData(d, cfg, week, period, dump, extraInfo) {
     };
   };
   return { league, teams: teamList, me: side(mine), opp: side(theirs), skip: null, espnFinal: !!m.winner && m.winner !== 'UNDECIDED' };
+}
+
+// Is an ESPN matchup period past the regular season?
+const espnPlayoffs = (d, period) => period > (Number(d.settings?.scheduleSettings?.matchupPeriodCount) || Infinity);
+
+// Does your team have a game in this period's schedule? If not, and it's the playoffs, loadAll also
+// fetches last period's schedule so espnNoGame can tell "not set yet" from "no game".
+const espnHasGame = (d, teamId, period) => (d.schedule || [])
+  .some((x) => x.matchupPeriodId === period && (x.home?.teamId === Number(teamId) || x.away?.teamId === Number(teamId)));
+
+// Why there's no ESPN matchup: ESPN only adds a playoff round once the round before it is over, so a
+// future playoff week has no game listed yet even though you'll have one.
+function espnNoGame(d, teamId, period, prev) {
+  if (!espnPlayoffs(d, period)) return 'No matchup this week';
+  const last = (prev || []).find((x) => x.matchupPeriodId === period - 1 && (x.home?.teamId === teamId || x.away?.teamId === teamId));
+  if (last && (!last.winner || last.winner === 'UNDECIDED')) {
+    const weeks = (d.settings?.scheduleSettings?.matchupPeriods?.[period - 1] || []).map(Number);
+    return weeks.length ? `Opponent TBD until Wk ${Math.max(...weeks)} ends` : 'Opponent TBD until last week ends';
+  }
+  return 'Playoff matchup not set yet';
 }
 
 const normTeam = (abbr) => ({ WSH: 'WAS' })[abbr] || abbr;
@@ -436,9 +466,19 @@ async function loadLeague(league, uid, week) {
   if (!mine) return { league, teams, skip: 'You don’t have a roster here' };
   const myM = (matchups || []).find((m) => m.roster_id === mine.roster_id);
   if (!myM) return { league, teams, skip: 'No matchup this week' };
-  const oppM = myM.matchup_id != null
+  let oppM = myM.matchup_id != null
     ? matchups.find((m) => m.matchup_id === myM.matchup_id && m.roster_id !== myM.roster_id)
     : null;
+  // In the playoffs Sleeper leaves matchup_id empty until a round is set, so a team with a game ahead
+  // looked like it had a bye. The brackets say who you play, or who you could play.
+  let playoffNote = null;
+  if (!oppM && week >= (league.settings?.playoff_week_start || Infinity)) {
+    const brackets = await Promise.all(['winners_bracket', 'losers_bracket'].map((b) => getJSON(`${base}/${b}`).catch(() => null)));
+    const nameOf = (rid) => teamName(findUser(rosters.find((r) => r.roster_id === rid)?.owner_id));
+    const note = bracketNote(brackets.map((b) => (Array.isArray(b) ? b : [])), mine.roster_id, league.settings, week, nameOf);
+    if (note.opp != null) oppM = matchups.find((m) => m.roster_id === note.opp) || null;
+    playoffNote = note.skip || null;
+  }
   const oppRoster = oppM && rosters.find((r) => r.roster_id === oppM.roster_id);
 
   // Standings: wins (ties = half) first, then points for — Sleeper's default. No places until a game is final.
@@ -488,8 +528,66 @@ async function loadLeague(league, uid, week) {
     teams,
     me: side(myM, mine, uid),
     opp: oppM ? side(oppM, oppRoster, oppRoster?.owner_id) : null,
-    skip: oppM ? null : 'Bye week (no opponent)',
+    skip: oppM ? null : playoffNote || 'Bye week (no opponent)',
   };
+}
+
+// Which playoff round an NFL week falls in. playoff_round_type: 0 = a week a round, 1 = the same but a
+// two-week final, 2 = two weeks a round.
+function playoffRound(settings, week, lastRound) {
+  const start = Number(settings?.playoff_week_start);
+  if (!start || week < start) return null;
+  const off = week - start;
+  const type = Number(settings?.playoff_round_type) || 0;
+  const r = type === 2 ? Math.floor(off / 2) + 1 : type === 1 ? Math.min(off + 1, lastRound) : off + 1;
+  return r <= lastRound ? r : null;
+}
+
+// Your playoff game for a week, from Sleeper's winners and losers brackets: { opp: roster_id } when the
+// opponent is set, else { skip: text } saying who it could be or why there's no game.
+// A bracket game is { r: round, m: id, t1, t2, w, l, t1_from: { w | l: m }, t2_from, p: place }.
+function bracketNote(brackets, me, settings, week, nameOf) {
+  const all = brackets.flat();
+  const lastRound = Math.max(0, ...all.map((x) => x.r || 0));
+  const round = playoffRound(settings, Number(week), lastRound);
+  if (round == null) return { skip: all.length ? 'Season over' : null };
+  const has = (x) => x.t1 === me || x.t2 === me;
+  // Who fills a slot: a team, "A/B winner" when it hangs on a game between two known teams, else TBD.
+  const slotName = (b, x, k) => {
+    if (x[k] != null) return nameOf(x[k]);
+    const f = x[`${k}_from`];
+    const src = f && b.find((y) => y.m === (f.w ?? f.l));
+    return src?.t1 != null && src?.t2 != null ? `${nameOf(src.t1)}/${nameOf(src.t2)} ${f.w != null ? 'winner' : 'loser'}` : 'TBD';
+  };
+  for (const b of brackets) {
+    const x = b.find((y) => y.r === round && has(y));
+    if (!x) continue;
+    const k = x.t1 === me ? 't2' : 't1';
+    return x[k] != null ? { opp: x[k] } : { skip: `Opponent TBD: ${slotName(b, x, k)}` };
+  }
+  // Your game this round hangs on one you haven't finished: say who you'd play either way.
+  const win = [], lose = [];
+  let from = null;
+  for (const b of brackets) {
+    const pending = new Map(b.filter((y) => y.w == null && y.r < round && has(y)).map((y) => [y.m, y]));
+    for (const x of b.filter((y) => y.r === round)) {
+      for (const [k, o] of [['t1', 't2'], ['t2', 't1']]) {
+        const f = x[`${k}_from`];
+        const src = f && pending.get(f.w ?? f.l);
+        if (!src) continue;
+        from = Math.max(from ?? 0, src.r);
+        (f.w != null ? win : lose).push(slotName(b, x, o));
+      }
+    }
+  }
+  if (win.length || lose.length) {
+    const start = Number(settings.playoff_week_start);
+    const wk = Number(settings.playoff_round_type) === 2 ? start + 2 * from - 1 : start + from - 1; // last week of that round
+    const parts = [win.length && `win: vs ${win.join(' or ')}`, lose.length && `lose: vs ${lose.join(' or ')}`].filter(Boolean);
+    return { skip: `Opponent TBD until Wk ${wk} ends — ${parts.join(' · ')}` };
+  }
+  if (all.some((y) => y.r > round && has(y))) return { skip: 'Playoff bye' };
+  return { skip: all.some(has) ? 'Out of the playoffs' : 'No playoff game' };
 }
 
 function shortName(first, last, pos, team, pid) {
@@ -542,7 +640,12 @@ async function loadAll(username, weekOverride) {
     getPlayerDump().catch(() => null),
     useSeasonRanks ? getSeasonRanks(state.season, state.seasonType).catch(() => null) : null,
     Promise.all(espnLeagues.map((c) => espnPeriod(c.id, state.season, week)
-      .then((period) => getEspnLeague(c.id, state.season, week, period).then((d) => ({ c, d, period })))
+      .then((period) => getEspnLeague(c.id, state.season, week, period).then(async (d) => {
+        const prev = espnPlayoffs(d, period) && !espnHasGame(d, c.teamId, period)
+          ? await getEspnSchedule(c.id, state.season, period - 1).catch(() => null)
+          : null;
+        return { c, d, period, prev };
+      }))
       .catch((e) => ({ c, err: e.message })))),
     leagues.length ? getWeekStats(state.season, week, state.seasonType).catch(() => null) : null,
   ]);
@@ -557,9 +660,9 @@ async function loadAll(username, weekOverride) {
   }
 
   const extraInfo = {}; // names for ESPN players we couldn't match to a Sleeper player
-  const espnData = espnRaw.map(({ c, d, period, err }) => (err
+  const espnData = espnRaw.map(({ c, d, period, prev, err }) => (err
     ? { league: { league_id: `espn:${c.id}`, name: espnMetaCache[c.id]?.name || `ESPN league ${c.id}`, espn: true }, skip: err }
-    : espnLeagueData(d, c, week, period, dump, extraInfo)));
+    : espnLeagueData(d, c, week, period, dump, extraInfo, prev)));
 
   const model = buildModel([...leagueData, ...espnData], proj, dump, games, ranks, extraInfo, week);
   model.weekStats = weekStats; // for the points breakdown (null if it didn't load)

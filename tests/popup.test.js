@@ -819,3 +819,51 @@ test('scorePlay hands the row the stats behind the points', () => {
   const { for: mine } = api.scorePlay(play, new Map([['100', lb]]), []);
   assert.equal(api.returnYards(mine[0].stats), 5);
 });
+
+// A 6-team Sleeper bracket from week 15: seeds 1 and 2 sit out round 1, losers of round 1 play for 5th.
+const BRACKET = [
+  { r: 1, m: 1, t1: 4, t2: 5, w: null, l: null },
+  { r: 1, m: 2, t1: 3, t2: 6, w: null, l: null },
+  { r: 2, m: 3, t1: 1, t2: null, t2_from: { w: 1 }, w: null, l: null },
+  { r: 2, m: 4, t1: 2, t2: null, t2_from: { w: 2 }, w: null, l: null },
+  { r: 2, m: 5, t1: null, t2: null, t1_from: { l: 1 }, t2_from: { l: 2 }, w: null, l: null, p: 5 },
+  { r: 3, m: 6, t1: null, t2: null, t1_from: { w: 3 }, t2_from: { w: 4 }, w: null, l: null, p: 1 },
+];
+const TOILET = [{ r: 1, m: 1, t1: 7, t2: 8, w: null, l: null }];
+const NAMES = { 1: 'Pal', 2: 'Feller', 3: 'Nurse', 4: 'Work', 5: 'Ian', 6: 'Six', 7: 'Seven', 8: 'Eight', 9: 'Nine' };
+const nameOf = (id) => NAMES[id];
+const wk15 = { playoff_week_start: 15, playoff_round_type: 0 };
+
+test('bracketNote finds a set playoff opponent', () => {
+  assert.equal(api.bracketNote([BRACKET, TOILET], 5, wk15, 15, nameOf).opp, 4);
+  assert.equal(api.bracketNote([BRACKET, TOILET], 8, wk15, 15, nameOf).opp, 7);
+});
+
+test('bracketNote names who you could play next round instead of calling it a bye', () => {
+  const { skip } = api.bracketNote([BRACKET, TOILET], 5, wk15, 16, nameOf);
+  assert.equal(skip, 'Opponent TBD until Wk 15 ends — win: vs Pal · lose: vs Nurse/Six loser');
+  // A top seed knows the slot but not the team yet.
+  assert.equal(api.bracketNote([BRACKET], 1, wk15, 16, nameOf).skip, 'Opponent TBD: Work/Ian winner');
+});
+
+test('bracketNote tells a real bye and a finished season apart', () => {
+  assert.equal(api.bracketNote([BRACKET, TOILET], 1, wk15, 15, nameOf).skip, 'Playoff bye');
+  assert.equal(api.bracketNote([BRACKET, TOILET], 9, wk15, 15, nameOf).skip, 'No playoff game');
+  assert.equal(api.bracketNote([BRACKET, TOILET], 7, wk15, 16, nameOf).skip, 'Out of the playoffs');
+});
+
+test('playoffRound handles two-week rounds and a two-week final', () => {
+  assert.equal(api.playoffRound({ playoff_week_start: 15, playoff_round_type: 2 }, 16, 2), 1);
+  assert.equal(api.playoffRound({ playoff_week_start: 15, playoff_round_type: 2 }, 17, 2), 2);
+  assert.equal(api.playoffRound({ playoff_week_start: 15, playoff_round_type: 1 }, 17, 2), 2);
+  assert.equal(api.playoffRound({ playoff_week_start: 15, playoff_round_type: 0 }, 18, 3), null);
+  assert.equal(api.playoffRound({ playoff_week_start: 15 }, 14, 3), null);
+});
+
+test('espnNoGame says a future playoff opponent is still to be set', () => {
+  const d = { settings: { scheduleSettings: { matchupPeriodCount: 14, matchupPeriods: { 15: [15] } } } };
+  const prev = [{ matchupPeriodId: 15, home: { teamId: 3 }, away: { teamId: 5 }, winner: 'UNDECIDED' }];
+  assert.equal(api.espnNoGame(d, 3, 16, prev), 'Opponent TBD until Wk 15 ends');
+  assert.equal(api.espnNoGame(d, 3, 16, [{ ...prev[0], winner: 'HOME' }]), 'Playoff matchup not set yet');
+  assert.equal(api.espnNoGame(d, 3, 10, null), 'No matchup this week');
+});
