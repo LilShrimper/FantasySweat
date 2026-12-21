@@ -20,7 +20,7 @@ const NAMES = [
   'sleeperWinProb', 'secondsLeft', 'statLabel', 'fmt2', 'fmtPts', 'signed', 'liveScores', 'emptyLine',
   'byeLine', 'byeStarters', 'yetToPlay', 'playingNow', 'canStillScore', 'startersIn', 'playerInfo', 'cardName', 'leagueTag',
   'sittingLine', 'sittingStarters', 'subSetLine', 'autoSubStarters', 'subCandidates',
-  'lookSummary', 'lookSnapshot', 'agoText', 'sinceParts', 'sinceClass',
+  'bracketNote', 'playoffRound', 'espnNoGame', 'lookSummary', 'lookSnapshot', 'agoText', 'sinceParts', 'sinceClass',
   'headline', 'headlinePts', 'headlineProj', 'legPtsVary', 'legProjVary', 'samePts',
   'liveProj', 'sleeperLiveProj', 'defLiveProj', 'cacheFresh',
   'sortGames', 'GAME_SORTS', 'timeWindows', 'LINE_MODES', 'marginText', 'fmtDiff', 'updatedAgo', 'pullOffset', 'PULL_READY', 'leadState', 'trackLeads', 'leadFlips', 'leadSeen', 'flipWhen',
